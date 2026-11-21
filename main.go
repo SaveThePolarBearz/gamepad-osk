@@ -142,9 +142,8 @@ func main() {
 		}
 		config.Theme.Name = themeName
 	}
-	if touchOnly {
-		config.Gamepad.Grab = false
-	}
+	// touchOnly only defers the reader at startup; --grab-mode-on re-arms it
+	// live, so the config's grab flag must stay intact for capture to work.
 
 	// Check for existing instance before starting
 	Debugf("Checking for existing instance...")
