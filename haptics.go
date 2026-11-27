@@ -27,12 +27,18 @@ package main
 // haptics_upload_ff_periodic_sine() just wraps FF_CONSTANT anyway, using
 // magnitude as the level, so going direct skips a broken layer.
 
-static int thorch_ff_upload_constant(int fd, int length_ms, int level) {
+// id < 0 asks the kernel to allocate a slot; an existing id updates that slot in
+// place. Updating in place is what makes a repeat buzz stop: the qcom-hv-haptics
+// driver arms its auto-stop inside upload (patch 1000, schedule_delayed_work at
+// haptics_upload_effect) and the playback path only calls haptics_enable_play
+// (patch 1002), so replaying an already-uploaded effect leaves stop_work already
+// expired and the motor runs until the effect is erased.
+static int thorch_ff_upload_constant(int fd, int id, int length_ms, int level) {
 	struct ff_effect eff;
 
 	memset(&eff, 0, sizeof(eff));
 	eff.type = FF_CONSTANT;
-	eff.id = -1; // ask the kernel to allocate a fresh slot
+	eff.id = id;
 	eff.replay.length = (unsigned short)length_ms;
 	eff.replay.delay = 0;
 	eff.u.constant.level = (short)level;
@@ -110,7 +116,7 @@ func (h *Haptics) open() error {
 		return err
 	}
 
-	id := int(C.thorch_ff_upload_constant(C.int(fd), C.int(buzzLen), C.int(h.level)))
+	id := int(C.thorch_ff_upload_constant(C.int(fd), C.int(-1), C.int(buzzLen), C.int(h.level)))
 	if id < 0 {
 		syscall.Close(fd)
 		return syscall.Errno(-id)
@@ -141,7 +147,18 @@ func (h *Haptics) Buzz() {
 		}
 	}
 
-	if rc := int(C.thorch_ff_play(C.int(h.fd), C.int(h.effectID))); rc < 0 {
+	// Re-upload the same slot first: that re-arms the driver's stop timer.
+	// Playing the effect uploaded at open() buzzes forever (see
+	// thorch_ff_upload_constant).
+	id := int(C.thorch_ff_upload_constant(C.int(h.fd), C.int(h.effectID), C.int(buzzLen), C.int(h.level)))
+	if id < 0 {
+		h.lastFail = time.Now()
+		log.Printf("haptics: re-upload failed (%v) - touch buzz disabled", syscall.Errno(-id))
+		return
+	}
+	h.effectID = id
+
+	if rc := int(C.thorch_ff_play(C.int(h.fd), C.int(id))); rc < 0 {
 		h.lastFail = time.Now()
 		log.Printf("haptics: play failed (%v) - touch buzz disabled", syscall.Errno(-rc))
 	}
