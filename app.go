@@ -147,15 +147,24 @@ func (app *App) Run() error {
 	// matched by size), so scale=100 spans the full screen it shows on. Falls
 	// back to SDL primary bounds on X11 or if unmatched.
 	if isWayland {
-		if cfg.Window.Output != "" {
+		// sway reports each output's LOGICAL rect: divided by the output's scale
+		// factor and already swapped for a 90/270 rotation. wl_output only gives
+		// physical mode pixels and its scale event is 1 under a fractional scale,
+		// so sizing from it alone over-allocates by the scale factor and the
+		// keyboard spills past the panel's bottom edge. Fall back to the
+		// wl_output path on compositors without sway IPC.
+		if tw, th, ok := swayOutputSize(cfg.Window.Output); ok && tw > 0 {
+			Debugf("Target output %q is %dx%d (sway logical, post-scale)", cfg.Window.Output, tw, th)
+			mon.W, mon.H = tw, th
+		} else if cfg.Window.Output != "" {
 			if tw, th, ok := getNamedOutputInfo(cfg.Window.Output); ok && tw > 0 {
-				Debugf("Target output %q is %dx%d (logical)", cfg.Window.Output, tw, th)
+				Debugf("Target output %q is %dx%d (wl_output, unscaled)", cfg.Window.Output, tw, th)
 				mon.W, mon.H = tw, th
 			} else {
 				Debugf("Configured output %q not found, sizing from SDL primary width %d", cfg.Window.Output, mon.W)
 			}
 		} else if tw, th, ok := getTargetOutputInfo(mon.W, mon.H); ok && tw > 0 {
-			Debugf("Target output is %dx%d (SDL primary said %dx%d)", tw, th, mon.W, mon.H)
+			Debugf("Target output is %dx%d (wl_output, unscaled; SDL primary said %dx%d)", tw, th, mon.W, mon.H)
 			mon.W, mon.H = tw, th
 		} else {
 			Debugf("No wl_output match for %dx%d, sizing from SDL primary width %d", mon.W, mon.H, mon.W)
